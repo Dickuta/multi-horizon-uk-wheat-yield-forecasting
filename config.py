@@ -160,6 +160,14 @@ from src.models import (
     make_hybrid_factory,
 )
 
+# Tuning mode for RF/XGBoost/hybrid (R2.2 leakage fix):
+#   True / "initial_window" (default, recommended): tune once on initial
+#       training window (<= INITIAL_TRAIN_END) only, then fix params for
+#       2001-2024 evaluation. Leakage-free and matches reported rerun.
+#   "nested": tune per expanding-window origin (leakage-free, slower).
+#   False: tune on full series (legacy, leaky; not recommended).
+NESTED_TUNING = True
+
 # Order matters: used for plotting, DM tests, decision guide
 MODEL_ORDER = [
     "Persistence",

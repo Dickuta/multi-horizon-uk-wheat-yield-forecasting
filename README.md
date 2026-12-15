@@ -89,18 +89,17 @@ Run stages 01 → 05. The final cell of `05_Model` diffs all outputs against
 `data/expected/` and prints `ALL CHECKS PASSED` when every thesis number is
 reproduced.
 
+For the leakage-free rerun used for supervisor review (tune RF/XGBoost/hybrid on the initial 1980–2000 window only, then fixed-parameter expanding-window evaluation 2001–2024; weather climatology/oracle diagnostics included), run from the repo root:
+
+```bash
+python scripts_run_initial_window_leakage_free.py
+```
+
+This writes `data/outputs/model_comparison_results_corrected.csv`, `model_details_results_corrected.csv`, `dm_test_results.csv`, and `oracle_exogenous_results.csv`.
+
 ## Known limitations & disclosures
 
-* **ML hyperparameter tuning uses the full series.** RandomForest, XGBoost and
-  ARIMA+XGBoost are tuned once over all 45 years with `TimeSeriesSplit(5)`
-  (`src/models.py`), so the selected hyperparameters see data from 2000–2023 —
-  years that are out-of-sample *test* years for the expanding-window evaluation.
-  Their reported errors are therefore mildly optimistic relative to the strict
-  no-leakage rule, and it is asymmetric with the statistical models, which pick
-  structure per-origin from training data only. This reproduces the corrected
-  Colab pipeline exactly, so it is **disclosed, not silently "fixed"** — changing
-  it would move every ML number. If the results are ever regenerated, re-tuning
-  on pre-2001 data only is the fix.
+* **Leakage-free tuning mode is now the recommended rerun path.** The default notebook/`config.NESTED_TUNING=True` mode and `scripts_run_initial_window_leakage_free.py` tune RF/XGBoost/ARIMA+XGBoost on the initial training window only (`year <= INITIAL_TRAIN_END`) before expanding-window evaluation. Legacy full-series tuning is retained only for reproducibility (`NESTED_TUNING=False`) and is explicitly leaky/optimistic.
 * **Canonical vs UK-mean weather.** The thesis numbers use a warmer
   England-focused weather extraction that cannot be rebuilt from the public
   UK-mean series. Stage 02 keeps the canonical table as ground truth and
