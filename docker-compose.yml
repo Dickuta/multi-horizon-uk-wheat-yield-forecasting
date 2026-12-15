@@ -1,0 +1,12 @@
+services:
+  wheat-forecast:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: uk-wheat-forecast
+    tty: true
+    stdin_open: true
+    volumes:
+      - ./:/app  # mount source so changes reflect immediately
+      - ./data:/app/data  # persistent data volume
+    working_dir: /app
