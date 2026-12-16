@@ -7,15 +7,15 @@ which run end-to-end from a single consolidated notebook
 
 ```
 uk_wheat_pipeline/
-├── uk_wheat_pipeline_full.ipynb  # single Colab notebook: setup + stages 01–05
-├── config.py                     # every path, URL, seed and hyperparameter
-├── requirements.txt              # pinned runtime dependencies
-├── pyproject.toml                # project metadata
-├── Dockerfile                    # container for reproducible runs
-├── docker-compose.yml            # compose config with volume mounts
-├── run_leakage_free.py           # leakage-free rerun script (main entry point)
-├── scripts_make_fig2.py          # generate Figure 2 (RMSE by horizon)
-├── src/                          # shared, documented code
+├── uk_wheat_pipeline_full.ipynb           # single Colab notebook: setup + stages 01–05
+├── uk_wheat_pipeline_leakage_free.ipynb   # leakage-free pipeline (composable functions)
+├── config.py                              # every path, URL, seed and hyperparameter
+├── pyproject.toml                         # project metadata (single source of truth)
+├── Dockerfile                             # container for reproducible runs
+├── docker-compose.yml                     # compose config with volume mounts
+├── run_leakage_free.py                    # leakage-free rerun script (main entry point)
+├── scripts_make_fig2.py                   # generate Figure 2 (RMSE by horizon)
+├── src/                                   # shared, documented code
 │   ├── metrics.py                # RMSE, MAE, Diebold–Mariano (HLN-corrected)
 │   ├── cv.py                     # expanding-window CV + baselines
 │   ├── models.py                 # 8 model factories + ML tuning + predict_interval/oracle hooks
@@ -63,18 +63,45 @@ once cloned; stage 01 detects the frozen copies and skips the download.
 Expect roughly 10–20 minutes on a standard Colab CPU runtime (stage 05 runs the
 full expanding-window CV across 8 models).
 
+## Run the Leakage-Free Notebook
+
+The notebook `uk_wheat_pipeline_leakage_free.ipynb` mirrors the `run_leakage_free.py` script with **composable, inspectable stages**. Run it in Colab, VSCode, Jupyter, or Docker:
+
+```bash
+# In Docker (with Jupyter)
+docker run --rm -p 8888:8888 -v $(pwd):/app -v $(pwd)/data:/app/data \
+  uk-wheat-forecast jupyter notebook --ip=0.0.0.0 --no-browser --allow-root
+# Then open uk_wheat_pipeline_leakage_free.ipynb
+```
+
+Each cell runs one pipeline stage with progress output:
+1. **Environment setup** (Colab/local detection, repo clone)
+2. **Dependencies** (uv/pip, pyproject.toml)
+3. **Data verification** (checks committed bundle)
+4. **Load & prepare initial window** (1980–2000)
+5. **Tune models** (leakage-free: RF, XGBoost, hybrid on initial window only)
+6. **Baselines** (Climatology, Naive RandomWalk)
+7. **Expanding-window CV** (8 models, 2001–2024)
+8. **DM tests** (HLN-corrected, 28 pairs × 4 horizons × 2 losses)
+9. **Oracle & climatology** (5 exog models)
+10. **Save results** (writes all CSVs)
+11. **Generate Figure 2**
+12. **Verify against canonical outputs**
+
 ## Local Run (without Docker)
 
 ```bash
 # Install dependencies (Python 3.12+ required for numpy==2.5.1)
-pip install -r requirements.txt
-pip install -e .
+pip install -e ".[dev]"
 
 # Run the leakage-free pipeline
 python run_leakage_free.py
 
 # Generate Figure 2
 python scripts_make_fig2.py
+
+# Or run the notebook
+jupyter notebook uk_wheat_pipeline_leakage_free.ipynb
 ```
 
 ## Pipeline Outputs
@@ -105,9 +132,9 @@ This addresses **Reviewer 2's critical leakage concern** (tuning on full 1980–
 
 ## Dependencies
 
-`requirements.txt` pins exact versions used for thesis results
+`pyproject.toml` pins exact versions used for thesis results
 (including `numpy==2.5.1` which requires **Python ≥3.12**).
-Same pins in `pyproject.toml` (`pip install -e .` installs them).
+Install with `pip install -e ".[dev]"` or `uv pip install -e ".[dev]"`.
 
 ## Data Provenance
 
