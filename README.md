@@ -3,15 +3,18 @@
 A modular, documented pipeline for the UK wheat yield forecasting study.
 It reimplements the corrected Colab pipeline as five clean stages, all of
 which run end-to-end from a single consolidated notebook
-(`uk_wheat_pipeline_full.ipynb`) — in Colab or locally. The working copies of
-the notebooks, stage scripts, tests and notes live outside the repo.
+(`uk_wheat_pipeline_full.ipynb`) — in Colab, locally, or **in Docker**.
 
 ```
 uk_wheat_pipeline/
 ├── uk_wheat_pipeline_full.ipynb  # single Colab notebook: setup + stages 01–05
 ├── config.py                     # every path, URL, seed and hyperparameter
-├── requirements.txt              # pinned runtime dependencies (see §dependencies)
+├── requirements.txt              # pinned runtime dependencies
 ├── pyproject.toml                # project metadata
+├── Dockerfile                    # container for reproducible runs
+├── docker-compose.yml            # compose config with volume mounts
+├── run_leakage_free.py           # leakage-free rerun script (main entry point)
+├── scripts_make_fig2.py          # generate Figure 2 (RMSE by horizon)
 ├── src/                          # shared, documented code
 │   ├── metrics.py                # RMSE, MAE, Diebold–Mariano (HLN-corrected)
 │   ├── cv.py                     # expanding-window CV + baselines
@@ -19,26 +22,30 @@ uk_wheat_pipeline/
 │   ├── features.py               # exogenous forecasting (ARIMA 1,0,0)
 │   ├── weather.py                # seasonal phenological-window aggregation
 │   └── plotting.py               # chart style (all charts render inline)
-└── data/                         # committed (≈360K) so the repo runs offline on Colab
-    ├── raw/                      # frozen Met Office series + manifest (stage 01 reuses them)
-    ├── processed/                # modelling table (the single downstream input)
-    ├── expected/                 # canonical outputs the pipeline verifies against
-    ├── thesis_reference/         # archived original thesis numbers (viva trail)
-    └── outputs/                  # result CSVs + decision guide (charts inline)
+└── data/                         # committed (≈360K) so the repo runs offline
+    ├── raw/                      # frozen Met Office series + manifest
+    ├── processed/                # modelling table (single downstream input)
+    ├── expected/                 # canonical outputs for verification
+    ├── thesis_reference/         # archived original thesis numbers
+    └── outputs/                  # result CSVs + decision guide + charts
 ```
 
-## How to run
+## Quick Start (Docker)
 
-Open `uk_wheat_pipeline_full.ipynb` and run it end-to-end (in Colab or with
-Jupyter/VSCode). The notebook clones this repository, installs the pinned
-`requirements.txt` dependencies, and executes stages 01 → 05 in order:
-data acquisition, modelling table, EDA, feature engineering, and the model
-comparison (CV, DM tests, prediction intervals, oracle experiment, and final
-verification). The pipeline resolves its own root directory, so it works from
-any location.
+```bash
+# Build the image
+docker build -t uk-wheat-forecast .
 
-Stage 05 ends with an automatic **verification** that every produced number
-matches the canonical thesis values in `data/expected/`.
+# Run the leakage-free pipeline (tunes on 1980–2000, evaluates 2001–2024)
+docker run --rm -v $(pwd)/data:/app/data uk-wheat-forecast python run_leakage_free.py
+
+# Generate Figure 2
+docker run --rm -v $(pwd)/data:/app/data uk-wheat-forecast python scripts_make_fig2.py
+
+# Or use docker-compose (persists data, keeps container for interactive use)
+docker-compose up --build
+docker-compose run --rm wheat-forecast python run_leakage_free.py
+```
 
 ## Run on Google Colab
 
@@ -56,51 +63,85 @@ once cloned; stage 01 detects the frozen copies and skips the download.
 Expect roughly 10–20 minutes on a standard Colab CPU runtime (stage 05 runs the
 full expanding-window CV across 8 models).
 
-## Dependencies
-
-`requirements.txt` pins the exact runtime versions used to produce the thesis
-numbers (pinned to the exact versions that produced the canonical
-`data/expected/` results, including `numpy==2.5.1`). The same pins are mirrored
-in `pyproject.toml` (`pip install -e .` installs them).
-
-## Data provenance (nothing is hard-coded)
-
-| Stage | Reads from | Writes to |
-|---|---|---|
-| 01 | public sources (Met Office UK Climate Series), or frozen copies in `data/raw/` | `data/raw/` + `manifest.csv` |
-| 02 | `data/raw/` + canonical building blocks | the modelling table |
-| 03 | modelling table | inline charts only |
-| 04 | modelling table | nothing (demonstrates feature construction) |
-| 05 | modelling table | result CSVs (charts inline) |
-
-* **Weather** — Met Office UK Climate Series (area-weighted UK means derived
-  from HadUK-Grid 1 km), Open Government Licence. Downloaded by stage 01.
-* **Yield / policy dummies** — canonical internal files (see thesis
-  `Data/data_sources.md`): DEFRA/USDA national series and constructed policy
-  indicators.
-* **Canonical vs UK-mean weather** — the thesis numbers use a warmer regional
-  (England-focused) weather extraction that cannot be rebuilt from the public
-  UK-mean series. Stage 02 keeps the canonical table as ground truth and
-  *quantifies* the difference so the provenance is fully transparent.
-
-## Reproducing the thesis numbers
-
-Run stages 01 → 05. The final cell of `05_Model` diffs all outputs against
-`data/expected/` and prints `ALL CHECKS PASSED` when every thesis number is
-reproduced.
-
-For the leakage-free rerun used for supervisor review (tune RF/XGBoost/hybrid on the initial 1980–2000 window only, then fixed-parameter expanding-window evaluation 2001–2024; weather climatology/oracle diagnostics included), run from the repo root:
+## Local Run (without Docker)
 
 ```bash
-python scripts_run_initial_window_leakage_free.py
+# Install dependencies (Python 3.12+ required for numpy==2.5.1)
+pip install -r requirements.txt
+pip install -e .
+
+# Run the leakage-free pipeline
+python run_leakage_free.py
+
+# Generate Figure 2
+python scripts_make_fig2.py
 ```
 
-This writes `data/outputs/model_comparison_results_corrected.csv`, `model_details_results_corrected.csv`, `dm_test_results.csv`, and `oracle_exogenous_results.csv`.
+## Pipeline Outputs
 
-## Known limitations & disclosures
+The leakage-free rerun (`run_leakage_free.py`) produces:
 
-* **Leakage-free tuning mode is now the recommended rerun path.** The default notebook/`config.NESTED_TUNING=True` mode and `scripts_run_initial_window_leakage_free.py` tune RF/XGBoost/ARIMA+XGBoost on the initial training window only (`year <= INITIAL_TRAIN_END`) before expanding-window evaluation. Legacy full-series tuning is retained only for reproducibility (`NESTED_TUNING=False`) and is explicitly leaky/optimistic.
-* **Canonical vs UK-mean weather.** The thesis numbers use a warmer
-  England-focused weather extraction that cannot be rebuilt from the public
-  UK-mean series. Stage 02 keeps the canonical table as ground truth and
-  *quantifies* the difference so the provenance stays transparent.
+| File | Description |
+|------|-------------|
+| `data/outputs/model_comparison_results_corrected.csv` | RMSE/MAE per model × horizon |
+| `data/outputs/model_details_results_corrected.csv` | Per-test-year predictions |
+| `data/outputs/dm_test_results.csv` | Diebold–Mariano tests (HLN, both losses) |
+| `data/outputs/oracle_exogenous_results.csv` | Oracle vs climatology vs standard |
+| `data/outputs/Figure2_RMSE_horizons_corrected.png/.pdf` | Main results figure |
+
+## How it works (Leakage-Free Protocol)
+
+| Step | Description |
+|------|-------------|
+| **Initial window** | 1980–2000 (21 years) used for **all hyperparameter tuning** |
+| **Tuning** | RF, XGBoost, hybrid XGBoost tuned via TimeSeriesSplit CV on initial window only |
+| **Fixed params** | Best params frozen; no retuning during expanding-window evaluation |
+| **Evaluation** | Expanding-window CV 2001–2024 (origins 2000→2023) |
+| **Exogenous forecasts** | ARIMA(1,0,0) per covariate; climatology = training-window mean |
+| **Oracle** | Observed future covariates (upper bound on information) |
+| **DM tests** | HLN-corrected, both MSE & MAE, all 28 pairs × 4 horizons |
+
+This addresses **Reviewer 2's critical leakage concern** (tuning on full 1980–2024 series).
+
+## Dependencies
+
+`requirements.txt` pins exact versions used for thesis results
+(including `numpy==2.5.1` which requires **Python ≥3.12**).
+Same pins in `pyproject.toml` (`pip install -e .` installs them).
+
+## Data Provenance
+
+| Stage | Reads from | Writes to |
+|-------|------------|-----------|
+| 01 | Met Office UK Climate Series (or `data/raw/`) | `data/raw/` + `manifest.csv` |
+| 02 | `data/raw/` + canonical blocks | modelling table |
+| 03 | modelling table | inline charts |
+| 04 | modelling table | feature demos |
+| 05 | modelling table | result CSVs + charts |
+
+* **Weather** — Met Office UK Climate Series (HadUK-Grid 1 km), OGL
+* **Yield / policy dummies** — DEFRA/USDA national series + constructed indicators
+* **Canonical vs UK-mean weather** — thesis uses warmer England-focused extraction; UK-mean rebuild quantified for transparency
+
+## Reproducing Thesis Numbers
+
+1. Run stages 01 → 05 in the notebook, **or** run `python run_leakage_free.py`
+2. Final verification diffs outputs against `data/expected/`
+3. Prints `ALL CHECKS PASSED` when every number matches
+
+## Known Limitations & Disclosures
+
+* **Leakage-free tuning is the recommended path.** `config.NESTED_TUNING=True` (default) tunes RF/XGBoost/hybrid on initial 1980–2000 window only, then fixed-parameter expanding-window evaluation 2001–2024. Legacy full-series tuning (`NESTED_TUNING=False`) retained only for reproducibility — explicitly leaky/optimistic.
+* **Canonical vs UK-mean weather.** Thesis numbers use England-focused extraction not rebuildable from public UK-mean series. Canonical table kept as ground truth; difference quantified.
+* **Hybrid oracle behaviour.** ARIMA+XGBoost RMSE increases under oracle (true weather) due to XGBoost extrapolation on out-of-distribution covariates — not a bug, a diagnostic of distribution shift.
+* **Event dummy handling.** `cap_1992`, `cap_2005`, `ukraine_2022` forecast as last training value (persistence) in all exogenous paths; climatology averages them (fractional). Documented in methods.
+
+## Directory Structure for Docker
+
+```
+# Host                          # Container
+./data/                    →    /app/data/      (persistent, mounted)
+./                         →    /app/           (source code, mounted)
+```
+
+Data outputs persist in `./data/outputs/` on the host.
