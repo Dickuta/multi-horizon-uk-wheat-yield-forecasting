@@ -319,33 +319,84 @@ def save_results(
     print("DONE", flush=True)
 
 
-def main() -> None:
-    """Run the complete leakage-free pipeline."""
-    print("Loading data...")
+def main(
+    skip_tuning: bool = False,
+    skip_dm: bool = False,
+    skip_oracle: bool = False,
+    verbose: bool = True,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """
+    Run the complete leakage-free pipeline.
+    
+    Args:
+        skip_tuning: Use cached tuned params if available (for re-runs)
+        skip_dm: Skip Diebold-Mariano tests
+        skip_oracle: Skip oracle/climatology experiments
+        verbose: Print progress messages
+    
+    Returns:
+        Tuple of (comparison, details, dm_tests, oracle_climatology) DataFrames
+    """
+    def log(msg: str) -> None:
+        if verbose:
+            print(msg, flush=True)
+    
+    log("📊 Loading data...")
     data = load_data()
+    log(f"   Loaded {len(data)} rows (years {data['year'].min()}–{data['year'].max()})")
     
-    print("Preparing initial window...")
+    log("🔧 Preparing initial window (1980–2000)...")
     X0, y0, tscv = prepare_initial_window(data)
+    log(f"   X0={X0.shape}, y0={y0.shape}, {tscv.n_splits} CV splits")
     
-    print("Tuning models (initial window only)...")
-    tuned_params = tune_models(X0, y0, tscv)
+    if not skip_tuning:
+        log("🎯 Tuning models (initial window only — leakage-free)...")
+        log("   This takes ~2-5 minutes. Please wait...")
+        tuned_params = tune_models(X0, y0, tscv)
+        log("   ✓ Tuning complete")
+    else:
+        # TODO: load cached params
+        raise NotImplementedError("skip_tuning not yet implemented")
     
-    print("Running baselines...")
+    log("📏 Running baselines (Climatology, Naive RandomWalk)...")
     baselines_df = run_baselines(data)
+    log(f"   ✓ {len(baselines_df)} baseline rows")
     
-    print("Running expanding-window CV for all models...")
+    log("🔄 Running expanding-window CV for all 8 models (2001–2024)...")
+    log("   This takes ~10-20 minutes. Partial results saved to disk.")
     comparison, details_df = run_all_models(data, baselines_df, tuned_params)
+    log(f"   ✓ {len(comparison)} model×horizon results")
     
-    print("Running Diebold-Mariano tests...")
-    dm_df = run_dm_tests(details_df, config.MODEL_ORDER)
-    print("dm done", flush=True)
+    if not skip_dm:
+        log("⚖️  Running Diebold–Mariano tests (28 pairs × 4 horizons × 2 losses)...")
+        dm_df = run_dm_tests(details_df, config.MODEL_ORDER)
+        log(f"   ✓ {len(dm_df)} comparisons")
+    else:
+        dm_df = pd.DataFrame()
+        log("   ⏭ Skipped")
     
-    print("Running oracle & climatology experiments...")
-    oracle_df = run_oracle_climatology(data, comparison, tuned_params)
+    if not skip_oracle:
+        log("🔮 Running oracle & climatology experiments...")
+        oracle_df = run_oracle_climatology(data, comparison, tuned_params)
+        log(f"   ✓ {len(oracle_df)} rows")
+    else:
+        oracle_df = pd.DataFrame()
+        log("   ⏭ Skipped")
     
-    print("Saving results...")
+    log("💾 Saving results...")
     save_results(comparison, details_df, dm_df, oracle_df)
+    log("✅ DONE")
+    
+    return comparison, details_df, dm_df, oracle_df
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+    
+    parser = argparse.ArgumentParser(description="Leakage-free UK wheat forecasting pipeline")
+    parser.add_argument("--skip-dm", action="store_true", help="Skip Diebold-Mariano tests")
+    parser.add_argument("--skip-oracle", action="store_true", help="Skip oracle/climatology experiments")
+    parser.add_argument("--quiet", action="store_true", help="Reduce output verbosity")
+    args = parser.parse_args()
+    
+    main(skip_dm=args.skip_dm, skip_oracle=args.skip_oracle, verbose=not args.quiet)
