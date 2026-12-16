@@ -7,24 +7,26 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     && rm -rf /var/lib/apt/lists/*
 
+# Install uv (fast Python package installer)
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
+
 WORKDIR /app
 
 # Copy requirements first for layer caching
 COPY requirements.txt pyproject.toml ./
 
-# Install Python dependencies
-# Using pip directly with requirements.txt for fastest layer caching
-RUN pip install --no-cache-dir -U pip \
-    && pip install --no-cache-dir -r requirements.txt
+# Install Python dependencies using uv (much faster than pip)
+# Use --system to install into system Python (not a venv)
+RUN uv pip install --system --no-cache -r requirements.txt
 
 # Copy the rest of the application code
 COPY . .
 
 # ---------------------------------------------------------------------------
-# Optional: install the package in editable mode so `import config` etc. works
+# Install the package in editable mode so `import config` etc. works
 # from anywhere inside the container.
 # ---------------------------------------------------------------------------
-RUN pip install --no-cache-dir -e ".[dev]"
+RUN uv pip install --system --no-cache -e ".[dev]"
 
 # ---------------------------------------------------------------------------
 # Create required data directories at build time (they'll be recreated at runtime
