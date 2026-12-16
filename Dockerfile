@@ -37,7 +37,7 @@ RUN mkdir -p data/raw data/processed data/expected data/outputs
 # recommended path). Override this with `docker run ... python script_name.py`
 # or `docker run ... jupyter notebook` if you prefer the UI.
 # ---------------------------------------------------------------------------
-CMD ["python", "scripts_run_initial_window_leakage_free.py"]
+CMD ["python", "run_leakage_free.py"]
 
 # ---------------------------------------------------------------------------
 # Useful aliases you can also run at runtime:
