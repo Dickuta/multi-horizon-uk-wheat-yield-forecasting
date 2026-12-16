@@ -341,51 +341,50 @@ def main(
         if verbose:
             print(msg, flush=True)
     
-    log("📊 Loading data...")
+    log("[1/7] Loading data...")
     data = load_data()
     log(f"   Loaded {len(data)} rows (years {data['year'].min()}–{data['year'].max()})")
     
-    log("🔧 Preparing initial window (1980–2000)...")
+    log("[2/7] Preparing initial window (1980–2000)...")
     X0, y0, tscv = prepare_initial_window(data)
     log(f"   X0={X0.shape}, y0={y0.shape}, {tscv.n_splits} CV splits")
     
     if not skip_tuning:
-        log("🎯 Tuning models (initial window only — leakage-free)...")
-        log("   This takes ~2-5 minutes. Please wait...")
+        log("[3/7] Tuning models (initial window only — leakage-free)...")
+        log("   Estimated time: 2–5 minutes.")
         tuned_params = tune_models(X0, y0, tscv)
-        log("   ✓ Tuning complete")
+        log("   Tuning complete.")
     else:
-        # TODO: load cached params
         raise NotImplementedError("skip_tuning not yet implemented")
     
-    log("📏 Running baselines (Climatology, Naive RandomWalk)...")
+    log("[4/7] Running baselines (Climatology, Naive RandomWalk)...")
     baselines_df = run_baselines(data)
-    log(f"   ✓ {len(baselines_df)} baseline rows")
+    log(f"   {len(baselines_df)} baseline rows generated.")
     
-    log("🔄 Running expanding-window CV for all 8 models (2001–2024)...")
-    log("   This takes ~10-20 minutes. Partial results saved to disk.")
+    log("[5/7] Running expanding-window CV for 8 models (2001–2024)...")
+    log("   Estimated time: 10–20 minutes. Partial results saved to disk.")
     comparison, details_df = run_all_models(data, baselines_df, tuned_params)
-    log(f"   ✓ {len(comparison)} model×horizon results")
+    log(f"   {len(comparison)} model×horizon results.")
     
     if not skip_dm:
-        log("⚖️  Running Diebold–Mariano tests (28 pairs × 4 horizons × 2 losses)...")
+        log("[6/7] Running Diebold–Mariano tests (28 pairs × 4 horizons × 2 losses)...")
         dm_df = run_dm_tests(details_df, config.MODEL_ORDER)
-        log(f"   ✓ {len(dm_df)} comparisons")
+        log(f"   {len(dm_df)} comparisons computed.")
     else:
         dm_df = pd.DataFrame()
-        log("   ⏭ Skipped")
+        log("   Skipped.")
     
     if not skip_oracle:
-        log("🔮 Running oracle & climatology experiments...")
+        log("[7/7] Running oracle & climatology experiments...")
         oracle_df = run_oracle_climatology(data, comparison, tuned_params)
-        log(f"   ✓ {len(oracle_df)} rows")
+        log(f"   {len(oracle_df)} rows generated.")
     else:
         oracle_df = pd.DataFrame()
-        log("   ⏭ Skipped")
+        log("   Skipped.")
     
-    log("💾 Saving results...")
+    log("Saving results to data/outputs/...")
     save_results(comparison, details_df, dm_df, oracle_df)
-    log("✅ DONE")
+    log("Pipeline completed successfully.")
     
     return comparison, details_df, dm_df, oracle_df
 
@@ -393,10 +392,17 @@ def main(
 if __name__ == "__main__":
     import argparse
     
-    parser = argparse.ArgumentParser(description="Leakage-free UK wheat forecasting pipeline")
-    parser.add_argument("--skip-dm", action="store_true", help="Skip Diebold-Mariano tests")
-    parser.add_argument("--skip-oracle", action="store_true", help="Skip oracle/climatology experiments")
-    parser.add_argument("--quiet", action="store_true", help="Reduce output verbosity")
+    parser = argparse.ArgumentParser(
+        description="Leakage-free UK wheat yield forecasting pipeline (MSc thesis). "
+                    "Tunes RF/XGBoost/hybrid on 1980–2000 initial window, "
+                    "then fixed-parameter expanding-window evaluation 2001–2024."
+    )
+    parser.add_argument("--skip-dm", action="store_true",
+                        help="Skip Diebold–Mariano significance tests")
+    parser.add_argument("--skip-oracle", action="store_true",
+                        help="Skip oracle/climatology exogenous experiments")
+    parser.add_argument("--quiet", action="store_true",
+                        help="Suppress progress output (for scripting)")
     args = parser.parse_args()
     
     main(skip_dm=args.skip_dm, skip_oracle=args.skip_oracle, verbose=not args.quiet)
