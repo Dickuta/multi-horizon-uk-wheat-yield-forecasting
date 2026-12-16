@@ -3,10 +3,39 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: runtime
     container_name: uk-wheat-forecast
     tty: true
     stdin_open: true
     volumes:
-      - ./:/app  # mount source so changes reflect immediately
-      - ./data:/app/data  # persistent data volume
+      - ./:/app
+      - ./data:/app/data
     working_dir: /app
+    # Default runs the leakage-free pipeline
+    command: python run_leakage_free.py
+
+  # Development profile: Jupyter server with auto-reload
+  jupyter:
+    image: uk-wheat-forecast:latest
+    container_name: uk-wheat-jupyter
+    ports:
+      - "8888:8888"
+    volumes:
+      - ./:/app
+      - ./data:/app/data
+    working_dir: /app
+    command: /opt/venv/bin/python -m notebook --ip=0.0.0.0 --no-browser --allow-root --NotebookApp.token='' --NotebookApp.password='' --notebook-dir=/app
+    profiles:
+      - dev
+
+  # Quick test profile: run a single command and exit
+  test:
+    image: uk-wheat-forecast:latest
+    container_name: uk-wheat-test
+    volumes:
+      - ./:/app
+      - ./data:/app/data
+    working_dir: /app
+    command: python -c "import config; import pandas as pd; print('OK:', pd.read_csv(config.MODEL_TABLE_FILE).shape)"
+    profiles:
+      - test

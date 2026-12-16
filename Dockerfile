@@ -1,46 +1,48 @@
-FROM python:3.12-slim
+# ---- Build stage ----
+FROM python:3.12-slim AS builder
 
-# --- System dependencies required by some Python packages ---
-# (prophet/statsmodels may need these; add more if your model tunning requires it)
+# System dependencies for prophet, xgboost, etc.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     gcc \
     && rm -rf /var/lib/apt/lists/*
 
-# Install uv (fast Python package installer)
+# Install uv
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
 
 WORKDIR /app
 
-# Copy pyproject.toml first for layer caching (single source of truth)
+# Copy dependency files first (layer caching)
 COPY pyproject.toml ./
 
-# Install Python dependencies using uv (reads pyproject.toml directly)
-RUN uv pip install --system --no-cache -r pyproject.toml
+# Install dependencies into a virtual environment for clean layering
+RUN uv venv /opt/venv && \
+    uv pip install --no-cache -r pyproject.toml --python /opt/venv/bin/python
 
-# Copy the rest of the application code
+# Copy source and install package in editable mode
 COPY . .
+RUN uv pip install --no-cache -e ".[dev]" --python /opt/venv/bin/python
 
-# ---------------------------------------------------------------------------
-# Install the package in editable mode with dev extras
-# ---------------------------------------------------------------------------
-RUN uv pip install --system --no-cache -e ".[dev]"
 
-# ---------------------------------------------------------------------------
-# Create required data directories at build time (they'll be recreated at runtime
-# too via config.ensure_dirs(), but having them present is nice).
-# ---------------------------------------------------------------------------
-RUN mkdir -p data/raw data/processed data/expected data/outputs
+# ---- Runtime stage ----
+FROM python:3.12-slim AS runtime
 
-# ---------------------------------------------------------------------------
-# Default command: run the leakage-free rerun script (matches the notebook's
-# recommended path). Override this with `docker run ... python script_name.py`
-# or `docker run ... jupyter notebook` if you prefer the UI.
-# ---------------------------------------------------------------------------
+# Create non-root user
+RUN groupadd -r appuser && useradd -r -g appuser -m -d /home/appuser -s /bin/bash appuser
+
+# Copy virtual environment from builder
+COPY --from=builder /opt/venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+# Copy application code (as non-root)
+WORKDIR /app
+COPY --from=builder --chown=appuser:appuser /app .
+
+# Create data directories
+RUN mkdir -p data/raw data/processed data/expected data/outputs && \
+    chown -R appuser:appuser /app/data
+
+USER appuser
+
+# Default command
 CMD ["python", "run_leakage_free.py"]
-
-# ---------------------------------------------------------------------------
-# Useful aliases you can also run at runtime:
-#   docker run --rm <image> python scripts_make_fig2.py
-#   docker run --rm -it <image> bash
-# ---------------------------------------------------------------------------
