@@ -110,10 +110,10 @@ The leakage-free rerun (`run_leakage_free.py`) produces:
 
 | File | Description |
 |------|-------------|
-| `data/outputs/model_comparison_results_corrected.csv` | RMSE/MAE per model × horizon |
-| `data/outputs/model_details_results_corrected.csv` | Per-test-year predictions |
-| `data/outputs/dm_test_results.csv` | Diebold–Mariano tests (HLN, both losses) |
-| `data/outputs/oracle_exogenous_results.csv` | Oracle vs climatology vs standard |
+| `data/outputs/model_comparison_results_corrected.csv` | RMSE/MAE per model × horizon (10 models: 8 core + Climatology + Naive_RandomWalk) |
+| `data/outputs/model_details_results_corrected.csv` | Per-test-year predictions (720 rows) |
+| `data/outputs/dm_test_results.csv` | Diebold–Mariano tests (224 rows, HLN-corrected, both MSE & MAE) |
+| `data/outputs/oracle_exogenous_results.csv` | Oracle vs climatology vs standard RMSE comparison |
 | `data/outputs/Figure2_RMSE_horizons_corrected.png/.pdf` | Main results figure |
 
 ## How it works (Leakage-Free Protocol)
@@ -155,6 +155,7 @@ Install with `pip install -e ".[dev]"` or `uv pip install -e ".[dev]"`.
 1. Run stages 01 → 05 in the notebook, **or** run `python run_leakage_free.py`
 2. Final verification diffs outputs against `data/expected/`
 3. Prints `ALL CHECKS PASSED` when every number matches
+4. To regenerate `dm_test_results.csv` run full pipeline or: `python -c "import run_leakage_free as rlf; details = pd.read_csv('data/outputs/model_details_results_corrected.csv'); dm = rlf.run_dm_tests(details, rlf.config.MODEL_ORDER); dm.to_csv('data/outputs/dm_test_results.csv', index=False)"`
 
 ## Known Limitations & Disclosures
 

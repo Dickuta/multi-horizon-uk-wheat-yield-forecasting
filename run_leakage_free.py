@@ -69,13 +69,18 @@ def prepare_initial_window(data: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, 
 # Hyperparameter tuning (leakage-free: initial window only)
 # ---------------------------------------------------------------------------
 
-def tune_models(X0: np.ndarray, y0: np.ndarray, tscv: TimeSeriesSplit) -> dict[str, Any]:
+def tune_models(X0: np.ndarray, y0: np.ndarray, tscv: TimeSeriesSplit, verbose: bool = True) -> dict[str, Any]:
     """
     Tune all ML models on the initial training window only.
     
     This is the key leakage-free step: no test data (2001–2024) is used for tuning.
     """
-    print("tuning...", flush=True)
+    def log(msg: str) -> None:
+        if verbose:
+            print(msg, flush=True)
+    
+    log("[3/7] Tuning models (initial window only — leakage-free)...")
+    log("   Estimated time: 2–5 minutes.")
     
     rf_params = tune_rf(X0, y0, tscv)
     
@@ -86,7 +91,7 @@ def tune_models(X0: np.ndarray, y0: np.ndarray, tscv: TimeSeriesSplit) -> dict[s
     xgb_hybrid_params = tune_xgb(X0, np.asarray(resid0), tscv)
     xgb_params = tune_xgb(X0, y0, tscv)
     
-    print("tuned", flush=True)
+    log("   Tuning complete.")
     
     return {
         "rf_params": rf_params,
@@ -352,7 +357,7 @@ def main(
     if not skip_tuning:
         log("[3/7] Tuning models (initial window only — leakage-free)...")
         log("   Estimated time: 2–5 minutes.")
-        tuned_params = tune_models(X0, y0, tscv)
+        tuned_params = tune_models(X0, y0, tscv, verbose=verbose)
         log("   Tuning complete.")
     else:
         raise NotImplementedError("skip_tuning not yet implemented")
