@@ -12,19 +12,17 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
 
 WORKDIR /app
 
-# Copy requirements first for layer caching
-COPY requirements.txt pyproject.toml ./
+# Copy pyproject.toml first for layer caching (single source of truth)
+COPY pyproject.toml ./
 
-# Install Python dependencies using uv (much faster than pip)
-# Use --system to install into system Python (not a venv)
-RUN uv pip install --system --no-cache -r requirements.txt
+# Install Python dependencies using uv (reads pyproject.toml directly)
+RUN uv pip install --system --no-cache -r pyproject.toml
 
 # Copy the rest of the application code
 COPY . .
 
 # ---------------------------------------------------------------------------
-# Install the package in editable mode so `import config` etc. works
-# from anywhere inside the container.
+# Install the package in editable mode with dev extras
 # ---------------------------------------------------------------------------
 RUN uv pip install --system --no-cache -e ".[dev]"
 
