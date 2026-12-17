@@ -1,0 +1,14 @@
+Column,Unit / type,Description,Source
+year,integer,"Harvest year, 1980–2024; time index, not a predictor.",-
+yield_t_ha,t/ha,Target: national annual UK wheat yield.,DEFRA [7]
+autumn_temp,°C,Mean Oct–Nov monthly mean temperature; establishment/rooting before winter dormancy.,Met Office [18]
+autumn_rain,mm,Total Oct–Nov rainfall; establishment/rooting before winter dormancy.,Met Office [18]
+winter_temp,°C,Mean Dec–Feb monthly mean temperature; vernalisation and winter survival.,Met Office [18]
+winter_rain,mm,Total Dec–Feb rainfall; vernalisation and winter survival.,Met Office [18]
+spring_temp,°C,"Mean Mar–May monthly mean temperature; tiller survival, ear number and floret fertility.",Met Office [18]
+spring_rain,mm,"Total Mar–May rainfall; tiller survival, ear number and floret fertility.",Met Office [18]
+grainfill_temp,°C,Mean Jun–Aug monthly mean temperature; grain weight and protein development.,Met Office [18]
+grainfill_rain,mm,"Total Jun–Aug rainfall; grain weight, protein development and harvest conditions.",Met Office [18]
+cap_1992,binary,"1 in 1992 (MacSharry reform implementation year), else 0.",Constructed
+cap_2005,binary,"1 in 2005 (Single Payment Scheme decoupling year), else 0.",Constructed
+ukraine_2022,binary,"1 in 2022 (Russia–Ukraine fertiliser/input-cost shock year), else 0.",Constructed

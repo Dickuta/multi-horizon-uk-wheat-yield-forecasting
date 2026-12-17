@@ -1,0 +1,5 @@
+Period,Months,Weather variables,Crop stage
+Autumn,Oct–Nov,"Mean temperature, total rainfall",Establishment
+Winter,Dec–Feb,"Mean temperature, total rainfall",Vernalisation and winter growth
+Spring,Mar–May,"Mean temperature, total rainfall",Stem and ear development
+Grain fill,Jun–Aug,"Mean temperature, total rainfall",Grain development and harvest

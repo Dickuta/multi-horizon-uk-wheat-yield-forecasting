@@ -20,7 +20,7 @@ from sklearn.model_selection import TimeSeriesSplit
 
 import config
 from src.cv import ExpandingWindowCV, evaluate_baseline
-from src.features import forecast_exogenous_climatology, oracle_forecast_factory
+from src.features import forecast_exogenous, forecast_exogenous_climatology, oracle_forecast_factory
 from src.metrics import rmse, mae, diebold_mariano
 from src.models import (
     reset_fit_cache,
@@ -190,9 +190,14 @@ def run_all_models(data: pd.DataFrame, baselines_df: pd.DataFrame, tuned_params:
 # ---------------------------------------------------------------------------
 
 def run_dm_tests(details_df: pd.DataFrame, model_order: list[str]) -> pd.DataFrame:
-    """Compute Diebold-Mariano tests for all model pairs at each horizon."""
+    """Compute Diebold-Mariano tests for all model pairs at each horizon.
+
+    Reports HLN-corrected two-sided p-values for both squared-error (MSE) and
+    absolute-error (MAE) loss. Bonferroni correction is applied within each
+    (horizon, loss) family (all pairwise model comparisons in that family).
+    """
     dm_rows = []
-    
+
     for horizon in config.HORIZONS:
         # Pivot predictions: rows=test_year, cols=model
         pivot_h = details_df[details_df["horizon"] == horizon].pivot(
@@ -200,10 +205,10 @@ def run_dm_tests(details_df: pd.DataFrame, model_order: list[str]) -> pd.DataFra
         )
         actuals = details_df[details_df["horizon"] == horizon].groupby("test_year")["y_true"].first()
         merged = pivot_h.join(actuals.rename("actual"))
-        
+
         # Only test models that exist and exclude baselines
         models_list = [m for m in model_order if m in merged.columns and m not in ("Naive_RandomWalk", "Climatology")]
-        
+
         for i, m1 in enumerate(models_list):
             for m2 in models_list[i + 1:]:
                 sub = merged[["actual", m1, m2]].dropna()
@@ -223,8 +228,16 @@ def run_dm_tests(details_df: pd.DataFrame, model_order: list[str]) -> pd.DataFra
                         "n": len(sub),
                         "sig_0_05": bool(pval < 0.05),
                     })
-    
-    return pd.DataFrame(dm_rows)
+
+    dm_df = pd.DataFrame(dm_rows)
+    if dm_df.empty:
+        return dm_df
+
+    # Bonferroni adjustment within each (horizon, loss) family.
+    dm_df["n_tests_family"] = dm_df.groupby(["horizon", "loss"])["p_value"].transform("size")
+    dm_df["p_value_bonferroni"] = (dm_df["p_value"] * dm_df["n_tests_family"]).clip(upper=1.0)
+    dm_df["sig_bonferroni_0_05"] = dm_df["p_value_bonferroni"] < 0.05
+    return dm_df
 
 
 # ---------------------------------------------------------------------------
@@ -236,10 +249,21 @@ def run_oracle_climatology(
     comparison: pd.DataFrame,
     tuned_params: dict[str, Any],
 ) -> pd.DataFrame:
-    """Run oracle (true future covariates) and climatology (historical mean) experiments."""
+    """Run oracle and climatology exogenous-covariate experiments.
+
+    Conditions (all leakage-free w.r.t. yield):
+    - Std  (rmse): ARIMA(1,0,0) weather forecast / last-known event dummy (default).
+    - Clim (climatology_rmse): historical training-window mean for weather,
+      last-known event dummy.
+    - Oracle (oracle_rmse): observed future weather actuals when available,
+      last-known event dummy (event dummies are not weather-oracle inputs).
+
+    Includes Prophet (completed climatology condition). ARIMA is included as a
+    no-exogenous reference row (all three conditions identical).
+    """
     oracle_fc = oracle_forecast_factory(data, covariate_cols=config.COVARIATE_COLS)
     clim_fc = forecast_exogenous_climatology
-    
+
     exog_specs = [
         ("ARIMAX", arimax_factory),
         ("RandomForest", make_rf_factory(tuned_params["rf_params"])),
@@ -247,10 +271,10 @@ def run_oracle_climatology(
         ("ARIMA+XGBoost", make_hybrid_factory(tuned_params["xgb_hybrid_params"])),
         ("Prophet", prophet_factory),
     ]
-    
+
     oracle_summaries = []
     clim_summaries = []
-    
+
     for name, factory in exog_specs:
         try:
             reset_fit_cache()
@@ -261,34 +285,34 @@ def run_oracle_climatology(
         except Exception:
             print(f"oracle/clim FAILED {name}", flush=True)
             traceback.print_exc()
-    
+
     if not oracle_summaries:
         return pd.DataFrame()
-    
+
     # Combine oracle results
     oracle_combined = pd.concat(oracle_summaries, ignore_index=True).rename(
         columns={"rmse": "oracle_rmse"}
     )[["model", "horizon", "oracle_rmse"]]
-    
+
     clim_combined = pd.concat(clim_summaries, ignore_index=True).rename(
         columns={"rmse": "climatology_rmse"}
     )[["model", "horizon", "climatology_rmse"]]
-    
+
     # Merge with main comparison
     merged = comparison.merge(oracle_combined, on=["model", "horizon"], how="left").merge(
         clim_combined, on=["model", "horizon"], how="left"
     )
-    
+
     merged["oracle_improvement_pct"] = (
         (merged["rmse"] - merged["oracle_rmse"]) / merged["rmse"] * 100
     ).round(2)
     merged["climatology_improvement_pct"] = (
         (merged["rmse"] - merged["climatology_rmse"]) / merged["rmse"] * 100
     ).round(2)
-    
+
     out = merged[["model", "horizon", "rmse", "climatology_rmse", "oracle_rmse",
-                  "oracle_improvement_pct", "climatology_improvement_pct"]]
-    
+                  "oracle_improvement_pct", "climatology_improvement_pct"]].copy()
+
     # Add ARIMA (no exogenous covariates) with zero improvement
     rows = out.to_dict("records")
     for _, row in comparison[comparison["model"] == "ARIMA"][["model", "horizon", "rmse"]].iterrows():
@@ -301,26 +325,159 @@ def run_oracle_climatology(
             "oracle_improvement_pct": 0.0,
             "climatology_improvement_pct": 0.0,
         })
-    
+
     return pd.DataFrame(rows)
+
+
+def run_weather_forecast_skill(data: pd.DataFrame) -> pd.DataFrame:
+    """Compare ARIMA(1,0,0) vs climatology on weather-forecast errors directly.
+
+    This addresses the reviewer request to compare the two covariate-forecast
+    methods on their own weather errors (not only downstream yield RMSE).
+    Event dummies are excluded (they are regime indicators, not weather).
+    """
+    weather_cols = [c for c in config.COVARIATE_COLS if c not in ("cap_1992", "cap_2005", "ukraine_2022")]
+    rows = []
+    for horizon in config.HORIZONS:
+        for col in weather_cols:
+            y_true = []
+            y_arima = []
+            y_clim = []
+            for train_end in range(config.INITIAL_TRAIN_END, int(data["year"].max())):
+                test_year = train_end + horizon
+                test = data[data["year"] == test_year]
+                if len(test) == 0:
+                    continue
+                train_df = data[data["year"] <= train_end]
+                arima_fc = forecast_exogenous(train_df, [col], horizon)
+                clim_fc = forecast_exogenous_climatology(train_df, [col], horizon)
+                y_true.append(float(test[col].iloc[0]))
+                y_arima.append(float(arima_fc[col][-1]))
+                y_clim.append(float(clim_fc[col][-1]))
+            rows.append({
+                "horizon": horizon,
+                "covariate": col,
+                "n": len(y_true),
+                "arima_rmse": rmse(y_true, y_arima),
+                "climatology_rmse": rmse(y_true, y_clim),
+                "arima_mae": mae(y_true, y_arima),
+                "climatology_mae": mae(y_true, y_clim),
+            })
+    df = pd.DataFrame(rows)
+    df["rmse_improvement_pct_vs_clim"] = ((df["climatology_rmse"] - df["arima_rmse"]) / df["climatology_rmse"] * 100).round(3)
+    return df
 
 
 # ---------------------------------------------------------------------------
 # Main orchestration
 # ---------------------------------------------------------------------------
 
-def save_results(
+def export_paper_tables(
     comparison: pd.DataFrame,
     details_df: pd.DataFrame,
     dm_df: pd.DataFrame,
     oracle_df: pd.DataFrame,
 ) -> None:
+    """Export manuscript-ready table CSVs (Tables 3,5,6,7,8,9 helpers)."""
+    out = config.OUTPUT_DIR
+
+    # Table 3: expanding-window design
+    rows = []
+    for h in config.HORIZONS:
+        rows.append({
+            "horizon": h,
+            "train_start_year": int(config.TRAIN_START),
+            "initial_train_end_year": int(config.INITIAL_TRAIN_END),
+            "first_test_year": int(config.INITIAL_TRAIN_END + h),
+            "last_test_year": int(config.DATA_END_YEAR),
+            "n_test_years": int(config.DATA_END_YEAR - (config.INITIAL_TRAIN_END + h) + 1),
+            "models_evaluated": int(comparison[comparison["horizon"] == h]["model"].nunique()) if not comparison.empty else None,
+        })
+    pd.DataFrame(rows).to_csv(out / "table3_expanding_window_by_horizon.csv", index=False)
+
+    # Table 5: RMSE pivot (exclude Naive_RandomWalk duplicate baseline in main table)
+    main = comparison[comparison["model"] != "Naive_RandomWalk"].copy()
+    rmse_pivot = main.pivot(index="model", columns="horizon", values="rmse").reset_index()
+    rmse_pivot = rmse_pivot.rename(columns={h: f"h={h} RMSE (t/ha)" for h in config.HORIZONS})
+    rmse_pivot.to_csv(out / "table5_rmse_by_model_horizon.csv", index=False)
+
+    # Table 6: MAE h=1/h=4
+    mae = main[main["horizon"].isin([1, 4])].pivot(index="model", columns="horizon", values="mae").reset_index()
+    mae = mae.rename(columns={1: "h=1 MAE (t/ha)", 4: "h=4 MAE (t/ha)"})
+    mae.to_csv(out / "table6_mae_h1_h4.csv", index=False)
+
+    if not dm_df.empty:
+        mse = dm_df[dm_df["loss"] == "MSE"].copy()
+        # Table 7 summary
+        summary_rows = []
+        for h in config.HORIZONS:
+            sub = mse[mse["horizon"] == h]
+            if sub.empty:
+                continue
+            summary_rows.append({
+                "Horizon": f"h={h}",
+                "Test observations": int(sub["n"].iloc[0]),
+                "Pairwise comparisons (MSE)": int(len(sub)),
+                "p < 0.05": int(sub["sig_0_05"].sum()),
+                "Bonferroni-significant": int(sub["sig_bonferroni_0_05"].sum()),
+            })
+        pd.DataFrame(summary_rows).to_csv(out / "table7_dm_significant_counts_summary.csv", index=False)
+        # Table 7 per-model counts
+        models = [m for m in config.MODEL_ORDER if m not in ("Naive_RandomWalk", "Climatology")]
+        count_rows = []
+        for model in models:
+            row = {"model": model}
+            for h in config.HORIZONS:
+                sub = mse[(mse["horizon"] == h) & ((mse["model_1"] == model) | (mse["model_2"] == model))]
+                row[f"h={h} significant (MSE, p<0.05)"] = int(sub["sig_0_05"].sum())
+            count_rows.append(row)
+        pd.DataFrame(count_rows).to_csv(out / "table7_dm_significant_counts_mse.csv", index=False)
+
+    # Table 9 formatted
+    if not oracle_df.empty:
+        t9 = oracle_df.rename(columns={
+            "rmse": "Std_RMSE (forecasted covariates)",
+            "climatology_rmse": "Clim_RMSE (historical mean covariates)",
+            "oracle_rmse": "Obs_RMSE (observed future covariates)",
+        })
+        cols = ["model", "horizon", "Std_RMSE (forecasted covariates)", "Clim_RMSE (historical mean covariates)", "Obs_RMSE (observed future covariates)"]
+        t9[[c for c in cols if c in t9.columns]].to_csv(out / "table9_std_clim_obs_covariates.csv", index=False)
+
+    # Table 8: pass-through from existing PI coverage file if present
+    pi_src = out / "pi_coverage_results_corrected.csv"
+    if pi_src.exists():
+        pi = pd.read_csv(pi_src)
+        keep = [c for c in ["model", "horizon", "pi_coverage_95", "avg_pi_width", "avg_interval_score", "n_test"] if c in pi.columns]
+        pi[keep].to_csv(out / "table8_pi_coverage_width_95.csv", index=False)
+
+
+def save_results(
+    comparison: pd.DataFrame,
+    details_df: pd.DataFrame,
+    dm_df: pd.DataFrame,
+    oracle_df: pd.DataFrame,
+    weather_skill_df: pd.DataFrame | None = None,
+) -> None:
     """Save all results to configured output files."""
+    config.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     comparison.to_csv(config.OUTPUT_FILES["comparison"], index=False)
     details_df.to_csv(config.OUTPUT_FILES["details"], index=False)
     dm_df.to_csv(config.OUTPUT_FILES["dm_tests"], index=False)
     if not oracle_df.empty:
         oracle_df.to_csv(config.OUTPUT_FILES["oracle"], index=False)
+    if weather_skill_df is not None and not weather_skill_df.empty:
+        weather_skill_df.to_csv(config.OUTPUT_DIR / "weather_forecast_skill_arima_vs_climatology.csv", index=False)
+
+    # Table-named exports (for manuscript mapping)
+    comparison.to_csv(config.OUTPUT_DIR / "table5_model_comparison_rmse_mae.csv", index=False)
+    details_df.to_csv(config.OUTPUT_DIR / "table6_model_details_predictions.csv", index=False)
+    dm_df.to_csv(config.OUTPUT_DIR / "table7_dm_tests_hln_bonferroni.csv", index=False)
+    if not oracle_df.empty:
+        oracle_df.to_csv(config.OUTPUT_DIR / "table9_oracle_climatology_covariates.csv", index=False)
+    if weather_skill_df is not None and not weather_skill_df.empty:
+        weather_skill_df.to_csv(config.OUTPUT_DIR / "table_covariate_forecast_skill_arima_vs_climatology.csv", index=False)
+
+    export_paper_tables(comparison, details_df, dm_df, oracle_df)
     print("DONE", flush=True)
 
 
@@ -386,9 +543,13 @@ def main(
     else:
         oracle_df = pd.DataFrame()
         log("   Skipped.")
+
+    log("[+] Computing weather-forecast skill (ARIMA vs climatology) on covariates...")
+    weather_skill_df = run_weather_forecast_skill(data)
+    log(f"   {len(weather_skill_df)} covariate×horizon rows generated.")
     
     log("Saving results to data/outputs/...")
-    save_results(comparison, details_df, dm_df, oracle_df)
+    save_results(comparison, details_df, dm_df, oracle_df, weather_skill_df=weather_skill_df)
     log("Pipeline completed successfully.")
     
     return comparison, details_df, dm_df, oracle_df

@@ -1,33 +1,33 @@
-# UK Wheat Yield Forecasting — Reproducible Pipeline
+# UK Wheat Yield Forecasting - Reproducible Pipeline
 
-A modular, documented pipeline for the UK wheat yield forecasting study.
-It reimplements the corrected Colab pipeline as five clean stages, all of
-which run end-to-end from a single consolidated notebook
-(`uk_wheat_pipeline_full.ipynb`) — in Colab, locally, or **in Docker**.
+Reproducible, leakage-free pipeline for UK national wheat yield forecasting (1980-2024).
+The repo supports both a script interface (`run_leakage_free.py`) and a standalone notebook
+(`run_leakage_free.ipynb`), with corrected outputs stored in `data/outputs/`.
 
 ```
 uk_wheat_pipeline/
-├── uk_wheat_pipeline_full.ipynb           # single Colab notebook: setup + stages 01–05
-├── uk_wheat_pipeline_leakage_free.ipynb   # leakage-free pipeline (composable functions)
-├── config.py                              # every path, URL, seed and hyperparameter
-├── pyproject.toml                         # project metadata (single source of truth)
+├── run_leakage_free.ipynb                 # standalone leakage-free notebook (tables/figures displayed inline)
+├── run_leakage_free.py                    # leakage-free rerun script (main entry point)
+├── config.py                              # paths, constants, and model/covariate configuration
+├── pyproject.toml                         # project metadata/dependencies (single source of truth)
 ├── Dockerfile                             # container for reproducible runs
 ├── docker-compose.yml                     # compose config with volume mounts
-├── run_leakage_free.py                    # leakage-free rerun script (main entry point)
 ├── scripts_make_fig2.py                   # generate Figure 2 (RMSE by horizon)
-├── src/                                   # shared, documented code
-│   ├── metrics.py                # RMSE, MAE, Diebold–Mariano (HLN-corrected)
-│   ├── cv.py                     # expanding-window CV + baselines
-│   ├── models.py                 # 8 model factories + ML tuning + predict_interval/oracle hooks
-│   ├── features.py               # exogenous forecasting (ARIMA 1,0,0)
-│   ├── weather.py                # seasonal phenological-window aggregation
-│   └── plotting.py               # chart style (all charts render inline)
-└── data/                         # committed (≈360K) so the repo runs offline
-    ├── raw/                      # frozen Met Office series + manifest
-    ├── processed/                # modelling table (single downstream input)
-    ├── expected/                 # canonical outputs for verification
-    ├── thesis_reference/         # archived original thesis numbers
-    └── outputs/                  # result CSVs + decision guide + charts
+├── scripts_run_initial_window_leakage_free.py # initial-window rerun helper script
+├── journal-update/                        # updated manuscript draft + supervisor feedback review
+├── src/                                   # shared code
+│   ├── metrics.py                         # RMSE, MAE, Diebold-Mariano (HLN-corrected)
+│   ├── cv.py                              # expanding-window CV + baselines
+│   ├── models.py                          # model factories/tuning + predict_interval/oracle hooks
+│   ├── features.py                        # exogenous forecasting (ARIMA/climatology/oracle helpers)
+│   ├── weather.py                         # seasonal phenological-window aggregation
+│   └── plotting.py                        # chart style
+└── data/
+    ├── raw/                               # frozen Met Office source files + manifest
+    ├── processed/                         # modelling table (single downstream input)
+    ├── expected/                          # canonical/reference outputs for verification
+    ├── thesis_reference/                  # archived original thesis numbers
+    └── outputs/                           # corrected result CSVs, tables, figures, manuscript draft
 ```
 
 ## Quick Start (Docker)
@@ -36,85 +36,62 @@ uk_wheat_pipeline/
 # Build the image
 docker build -t uk-wheat-forecast .
 
-# Run the leakage-free pipeline (tunes on 1980–2000, evaluates 2001–2024)
+# Run the leakage-free pipeline (tunes on 1980-2000, evaluates 2001-2024)
 docker run --rm -v $(pwd)/data:/app/data uk-wheat-forecast python run_leakage_free.py
 
 # Generate Figure 2
 docker run --rm -v $(pwd)/data:/app/data uk-wheat-forecast python scripts_make_fig2.py
 
-# Or use docker-compose (persists data, keeps container for interactive use)
+# Or use docker-compose
 docker-compose up --build
 docker-compose run --rm wheat-forecast python run_leakage_free.py
 ```
 
-## Run on Google Colab
+## Run the Notebook
 
-The whole pipeline runs in Google Colab with a single notebook:
+`run_leakage_free.ipynb` is the standalone notebook interface. It does not import `run_leakage_free.py`; it uses `config.py` and `src/` directly.
 
-> [Open `uk_wheat_pipeline_full.ipynb` in Colab](https://colab.research.google.com/github/Dickuta/msc-uk-wheat-forecast/blob/master/uk_wheat_pipeline_full.ipynb)
+- Run cells in order to execute the leakage-free pipeline and regenerate outputs.
+- The final display cell renders paper Tables 1-9 and supporting tables inline from `data/outputs/`.
+- Figure 2 is generated/displayed by the Figure 2 cell (uses `scripts_make_fig2.py` and `data/outputs/Figure2_RMSE_horizons_corrected.png`).
 
-From the Colab menu choose **Runtime → Run all**. It clones this repository,
-installs the pinned `requirements.txt` dependencies (auto-restarting the
-runtime once so numpy loads cleanly), then executes the five stages in order.
-Everything the pipeline needs — including the frozen raw Met Office files in
-`data/raw/` — is committed to the repo, so **no network downloads are required**
-once cloned; stage 01 detects the frozen copies and skips the download.
-
-Expect roughly 10–20 minutes on a standard Colab CPU runtime (stage 05 runs the
-full expanding-window CV across 8 models).
-
-## Run the Leakage-Free Notebook
-
-The notebook `uk_wheat_pipeline_leakage_free.ipynb` mirrors the `run_leakage_free.py` script with **composable, inspectable stages**. Run it in Colab, VSCode, Jupyter, or Docker:
+## Run with Jupyter (Docker)
 
 ```bash
-# In Docker (with Jupyter)
 docker run --rm -p 8888:8888 -v $(pwd):/app -v $(pwd)/data:/app/data \
   uk-wheat-forecast jupyter notebook --ip=0.0.0.0 --no-browser --allow-root
-# Then open uk_wheat_pipeline_leakage_free.ipynb
+# Then open run_leakage_free.ipynb
 ```
-
-Each cell runs one pipeline stage with progress output:
-1. **Environment setup** (Colab/local detection, repo clone)
-2. **Dependencies** (uv/pip, pyproject.toml)
-3. **Data verification** (checks committed bundle)
-4. **Load & prepare initial window** (1980–2000)
-5. **Tune models** (leakage-free: RF, XGBoost, hybrid on initial window only)
-6. **Baselines** (Climatology, Naive RandomWalk)
-7. **Expanding-window CV** (8 models, 2001–2024)
-8. **DM tests** (HLN-corrected, 28 pairs × 4 horizons × 2 losses)
-9. **Oracle & climatology** (5 exog models)
-10. **Save results** (writes all CSVs)
-11. **Generate Figure 2**
-12. **Verify against canonical outputs**
 
 ## Local Run (without Docker)
 
 ```bash
-# Install dependencies (Python 3.12+ required for numpy==2.5.1)
+# Install dependencies (Python 3.12+)
 pip install -e ".[dev]"
+# or: uv sync --dev
 
 # Run the leakage-free pipeline
 python run_leakage_free.py
 
 # Generate Figure 2
 python scripts_make_fig2.py
-
-# Or run the notebook
-jupyter notebook uk_wheat_pipeline_leakage_free.ipynb
 ```
 
 ## Pipeline Outputs
 
-The leakage-free rerun (`run_leakage_free.py`) produces:
+The leakage-free pipeline (`run_leakage_free.py` / `run_leakage_free.ipynb`) produces:
 
 | File | Description |
 |------|-------------|
-| `data/outputs/model_comparison_results_corrected.csv` | RMSE/MAE per model × horizon (10 models: 8 core + Climatology + Naive_RandomWalk) |
-| `data/outputs/model_details_results_corrected.csv` | Per-test-year predictions (720 rows) |
-| `data/outputs/dm_test_results.csv` | Diebold–Mariano tests (224 rows, HLN-corrected, both MSE & MAE) |
-| `data/outputs/oracle_exogenous_results.csv` | Oracle vs climatology vs standard RMSE comparison |
-| `data/outputs/Figure2_RMSE_horizons_corrected.png/.pdf` | Main results figure |
+| `data/outputs/model_comparison_results_corrected.csv` | RMSE/MAE per model x horizon (10 model rows incl. baselines) |
+| `data/outputs/model_details_results_corrected.csv` | Per-test-year predictions |
+| `data/outputs/dm_test_results.csv` | Diebold-Mariano tests (HLN-corrected, MSE & MAE, Bonferroni) |
+| `data/outputs/oracle_exogenous_results.csv` | Std/Clim/Oracle covariate-condition RMSE comparison |
+| `data/outputs/weather_forecast_skill_arima_vs_climatology.csv` | Direct covariate-forecast skill (ARIMA vs climatology) |
+| `data/outputs/table1_seasonal_weather_windows.csv` ... `table9_*.csv` | Manuscript-ready table exports |
+| `data/outputs/Figure2_RMSE_horizons_corrected.png/.pdf` | RMSE by horizon figure |
+| `journal-update/Journal_version_REVISION_DRAFT_corrected.md` | Corrected manuscript draft (red-marked changes) |
+| `journal-update/supervisor-feedback.md` | Supervisor feedback with review/corrections |
 
 ## How it works (Leakage-Free Protocol)
 
@@ -128,7 +105,7 @@ The leakage-free rerun (`run_leakage_free.py`) produces:
 | **Oracle** | Observed future covariates (upper bound on information) |
 | **DM tests** | HLN-corrected, both MSE & MAE, all 28 pairs × 4 horizons |
 
-This addresses **Reviewer 2's critical leakage concern** (tuning on full 1980–2024 series).
+This addresses the leakage concern by ensuring no 2001-2024 test data is used for tuning/early stopping/residual generation.
 
 ## Dependencies
 
@@ -138,31 +115,30 @@ Install with `pip install -e ".[dev]"` or `uv pip install -e ".[dev]"`.
 
 ## Data Provenance
 
-| Stage | Reads from | Writes to |
-|-------|------------|-----------|
-| 01 | Met Office UK Climate Series (or `data/raw/`) | `data/raw/` + `manifest.csv` |
-| 02 | `data/raw/` + canonical blocks | modelling table |
-| 03 | modelling table | inline charts |
-| 04 | modelling table | feature demos |
-| 05 | modelling table | result CSVs + charts |
+| Input | Source | Notes |
+|---|---|---|
+| Yield | DEFRA national wheat yield series | `data/processed/uk_wheat_yield_1980_2024.csv` |
+| Weather | Met Office UK climate series (frozen raw files) | Seasonal harvest-year windows in processed modelling table |
+| Event dummies | Constructed (`cap_1992`, `cap_2005`, `ukraine_2022`) | One-year pulse indicators |
 
-* **Weather** — Met Office UK Climate Series (HadUK-Grid 1 km), OGL
-* **Yield / policy dummies** — DEFRA/USDA national series + constructed indicators
-* **Canonical vs UK-mean weather** — thesis uses warmer England-focused extraction; UK-mean rebuild quantified for transparency
+* Weather: Met Office UK climate series (frozen raw files in `data/raw/`)
+* Yield: DEFRA national wheat yield series
+* Policy/shock indicators: constructed event dummies (`cap_1992`, `cap_2005`, `ukraine_2022`)
 
-## Reproducing Thesis Numbers
+## Reproducing Corrected Results
 
-1. Run stages 01 → 05 in the notebook, **or** run `python run_leakage_free.py`
-2. Final verification diffs outputs against `data/expected/`
-3. Prints `ALL CHECKS PASSED` when every number matches
-4. To regenerate `dm_test_results.csv` run full pipeline or: `python -c "import run_leakage_free as rlf; details = pd.read_csv('data/outputs/model_details_results_corrected.csv'); dm = rlf.run_dm_tests(details, rlf.config.MODEL_ORDER); dm.to_csv('data/outputs/dm_test_results.csv', index=False)"`
+1. Run `python run_leakage_free.py` (or execute `run_leakage_free.ipynb`).
+2. Confirm outputs in `data/outputs/` (comparison/details/DM/oracle/weather-skill/table CSVs).
+3. Open/run the notebook display cell to render Tables 1-9 inline.
+4. Use `journal-update/Journal_version_REVISION_DRAFT_corrected.md` as the corrected manuscript draft.`
 
 ## Known Limitations & Disclosures
 
-* **Leakage-free tuning is the recommended path.** `config.NESTED_TUNING=True` (default) tunes RF/XGBoost/hybrid on initial 1980–2000 window only, then fixed-parameter expanding-window evaluation 2001–2024. Legacy full-series tuning (`NESTED_TUNING=False`) retained only for reproducibility — explicitly leaky/optimistic.
-* **Canonical vs UK-mean weather.** Thesis numbers use England-focused extraction not rebuildable from public UK-mean series. Canonical table kept as ground truth; difference quantified.
-* **Hybrid oracle behaviour.** ARIMA+XGBoost RMSE increases under oracle (true weather) due to XGBoost extrapolation on out-of-distribution covariates — not a bug, a diagnostic of distribution shift.
-* **Event dummy handling.** `cap_1992`, `cap_2005`, `ukraine_2022` forecast as last training value (persistence) in all exogenous paths; climatology averages them (fractional). Documented in methods.
+* **Leakage-free protocol (reported).** RF/XGBoost/hybrid XGBoost stage are tuned on the initial 1980-2000 window only, then fixed for 2001-2024 expanding-window evaluation.
+* **Event dummy handling.** `cap_1992`, `cap_2005`, `ukraine_2022` are one-year pulse indicators and are carried forward as last-known training values in ARIMA/climatology/oracle covariate paths.
+* **Weather windows.** Seasonal windows are harvest-year aligned (autumn/winter include prior-calendar-year months) and are defined in `config.SEASON_WINDOWS`.
+* **Hybrid oracle behaviour.** ARIMA+XGBoost can worsen under observed future weather due to residual-stage distribution shift/extrapolation; this is a diagnostic result, not a bug.
+* **Statistical significance.** Use DM + Bonferroni outputs before claiming model superiority; leading-model differences are not statistically significant.
 
 ## Directory Structure for Docker
 

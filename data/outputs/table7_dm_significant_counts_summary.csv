@@ -1,0 +1,5 @@
+Horizon,Test observations,Pairwise comparisons (MSE),p < 0.05,Bonferroni-significant
+h=1,24,28,7,1
+h=2,23,28,11,5
+h=3,22,28,13,10
+h=4,21,28,7,7

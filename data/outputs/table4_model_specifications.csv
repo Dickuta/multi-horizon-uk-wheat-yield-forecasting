@@ -1,0 +1,10 @@
+Model,Type,Covariates,Model selection / tuning,Prediction intervals
+Persistence,Baseline,None,Last observed yield,No
+Climatology,Baseline,None,Training-window historical mean,No
+ARIMA,Univariate,None,"AICc; p,q in [0,3], d=0",Yes
+SARIMA,Univariate seasonal,None,AICc seasonal search,Yes
+ARIMAX,Multivariate,11 exogenous (forecasted/climatology/oracle as specified),ARIMA component selected by AICc,Yes
+Prophet,Additive trend,All 11 covariates,Changepoint prior selected on training window,Yes
+Random Forest,Tree ensemble,All 11 covariates,Time-series CV on initial 1980–2000 window only; fixed for 2001–2024 evaluation,No
+XGBoost,Boosted trees,All 11 covariates,Time-series CV + early stopping on initial 1980–2000 window only; fixed for 2001–2024 evaluation,No
+ARIMA+XGBoost,Residual hybrid,Stage 2: all 11 covariates,ARIMA on training window; XGBoost residual stage tuned on initial 1980–2000 window only; fixed for 2001–2024 evaluation,No
